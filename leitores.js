@@ -136,13 +136,15 @@
     var vtxt = mv[1];
     var valor = /,/.test(vtxt) ? num(vtxt.replace(/,(\d)$/, ',$10')) : Number(vtxt.replace(/\.(\d{3})(?!\d)/g, '$1'));
     if (!valor) return null;
-    var sinal = /(recebi|entrou|ganhei|pagaram|me pagou|vendi)/.test(s) ? 1 : -1;
+    var sinal = /(recebi|entrou|ganhei|pagaram|me pagou|vendi|recebido|cliente|noiva|curso|parcela|atendimento)/.test(s) ? 1
+      : /(gastei|paguei|comprei|gasto|pagamento|conta de|enviei|mandei)/.test(s) ? -1 : 0;
     var d = achaData(s, hoje);
     if (!d && /ontem/.test(s)) { var o = new Date(); o.setDate(o.getDate() - 1); d = { iso: o.getFullYear() + '-' + pad(o.getMonth() + 1) + '-' + pad(o.getDate()) }; }
     var forma = /dinheiro|esp[eé]cie/.test(s) ? 'Dinheiro' : /cr[eé]dito|cart[aã]o de cr/.test(s) ? 'Cartão de crédito' : /d[eé]bito|cart[aã]o/.test(s) ? 'Débito' : 'Pix';
     var lado = /ateli[eê]/.test(s) ? 'atelie' : /\bcasa\b/.test(s) ? 'casa' : '';
     var categoria = '';
     for (var i = 0; i < PALAVRAS.length; i++) if (PALAVRAS[i][0].test(s)) { categoria = PALAVRAS[i][2]; if (!lado) lado = PALAVRAS[i][1]; break; }
+    if (!sinal && categoria) sinal = -1;           // "200 de gasolina": é gasto
     var desc = s.replace(mv[0], ' ').replace(d && d.txt ? d.txt.toLowerCase() : '\u0000', ' ')
       .replace(/\b(gastei|paguei|comprei|recebi|entrou|de|do|da|no|na|em|com|reais|real|hoje|ontem|para|pra|pro|o|a)\b/g, ' ')
       .replace(/\b(dinheiro|pix|d[eé]bito|cr[eé]dito|cart[aã]o|casa|ateli[eê])\b/g, ' ')

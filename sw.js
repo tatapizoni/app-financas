@@ -1,5 +1,5 @@
 // guarda a tela do app para abrir rápido; sempre tenta a versão nova primeiro
-const C = 'dai-v4', ARQ = ['./', 'index.html', 'app.css', 'app.js', 'leitores.js', 'manifest.webmanifest', 'icone.svg'];
+const C = 'dai-v5', ARQ = ['./', 'index.html', 'app.css', 'app.js', 'leitores.js', 'manifest.webmanifest', 'icone.svg'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(C).then((c) => c.addAll(ARQ))); self.skipWaiting(); });
 self.addEventListener('activate', (e) => { e.waitUntil(caches.keys().then((k) => Promise.all(k.filter((x) => x !== C).map((x) => caches.delete(x))))); self.clients.claim(); });
 self.addEventListener('fetch', (e) => {

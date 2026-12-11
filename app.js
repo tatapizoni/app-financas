@@ -291,11 +291,17 @@
   const comQuem = (rows, q) => rows.map((e) => Object.assign(e, q));
 
   async function perguntarEntrada(i, cab) {
-    const op = [{ t: 'Curso (parcela)', v: 'Curso em grupo' }, { t: 'Curso online' }, { t: 'Curso + online', v: 'Curso + online' },
-      { t: 'Maquiagem' }, { t: 'Penteado' }, { t: 'Maquiagem + penteado' }, { t: 'Curso individual' }, { t: 'Venda de produto' },
-      { t: 'Vendas da maquininha', v: 'maquininha' }, { t: 'Transferência minha', v: 'ignorar' }, { t: 'Escrever', v: 'escrever' }, { t: 'Deixar para depois', v: 'depois' }, { t: 'Ignorar', v: 'ignorar' }];
+    // entrada é sempre do ateliê (renda da Dai): primeiro curso ou atendimento, depois o detalhe
+    const op = [{ t: 'Curso', v: 'g:curso' }, { t: 'Atendimento', v: 'g:atend' }, { t: 'Outra coisa', v: 'g:outra' },
+      { t: 'Escrever', v: 'escrever' }, { t: 'Deixar para depois', v: 'depois' }, { t: 'Ignorar', v: 'ignorar' }];
     const r = await perguntar(cab, op, true);
-    const v = typeof r === 'object' ? 'texto:' + r.texto : r;
+    let v = typeof r === 'object' ? 'texto:' + r.texto : r;
+    const SUB = {
+      'g:curso': ['Que curso?', [{ t: 'Curso em grupo (parcela)', v: 'Curso em grupo' }, { t: 'Curso online' }, { t: 'Curso + online', v: 'Curso + online' }, { t: 'Curso individual' }]],
+      'g:atend': ['Que atendimento?', [{ t: 'Maquiagem' }, { t: 'Penteado' }, { t: 'Maquiagem + penteado' }]],
+      'g:outra': ['O que foi?', [{ t: 'Venda de produto' }, { t: 'Vendas da maquininha', v: 'maquininha' }, { t: 'Transferência minha', v: 'ignorar' }]]
+    };
+    if (SUB[v]) v = await perguntar(SUB[v][0], SUB[v][1]);
     if (v === 'depois') return depois(i);
     if (v === 'ignorar') { if (!i.revisao) aprender(i, { tipo: 'ignorar' }); return []; }
     if (v === 'maquininha') { app('Certo. As vendas da maquininha entram pela lista de vendas. Não lancei esse depósito para não contar duas vezes.'); return []; }
@@ -469,6 +475,7 @@
       const aviso = app('Abrindo a planilha…');
       try { await contexto([i]); } finally { aviso.remove(); }
       let itens;
+      if (!i.sinal) i.sinal = await perguntar(`${brl(i.valor)} · ${esc(i.desc)}<br><b>Entrou ou saiu?</b>`, [{ t: 'Entrou (recebi)', v: 1 }, { t: 'Saiu (paguei)', v: -1 }]);
       if (i.sinal > 0) itens = await perguntarEntrada(i, `${dm(i.data)} · entrou <b>${brl(i.valor)}</b> · ${esc(i.desc)}<br><b>O que foi?</b>`);
       else {
         let lado = f.lado;
