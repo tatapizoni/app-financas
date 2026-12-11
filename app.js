@@ -17,10 +17,15 @@
      (depois do #, a senha nunca sai do celular: o site não recebe essa parte) ---------- */
   // O link fica no endereço de propósito: no iPhone, o app da tela de início não enxerga
   // o que o Safari guardou, então ele precisa trazer o link junto.
+  // Aceita o link (#u=...&t=...) mesmo se o WhatsApp mexer nele (&amp;, %3A...).
   function ligar(texto) {
-    const m = String(texto).match(/[#?&]u=([^&\s#]+)&t=([^&\s#]+)/);
-    if (!m) return false;
-    guarda.set('url', decodeURIComponent(m[1])); guarda.set('token', decodeURIComponent(m[2]));
+    const s = decodeURIComponent(String(texto).replace(/&amp;/g, '&'));
+    if (/[#?&]u=demo\b/.test(s)) { guarda.set('url', 'demo'); guarda.set('token', 'x'); return true; }
+    const t = s.match(/t=([0-9a-f]{20})(?![0-9a-f])/i);
+    if (!t) return false;
+    const u = s.match(/u=(https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec)/);
+    if (!u) return false;
+    guarda.set('url', u[1]); guarda.set('token', t[1].toLowerCase());
     return true;
   }
   ligar(location.hash || location.search);
@@ -83,9 +88,12 @@
     if (!t) return;
     entrada.value = '';
     if (esperando) return esperando(t);
-    if (!cfg().url || /[#?&]u=.+&t=/.test(t)) {
-      if (ligar(t)) { app('<span class="ok">✓ Pronto, liguei na planilha!</span> Agora mande o extrato pelo <b>+</b>.'); contarPendentes(); }
-      else app('Primeiro cole aqui o <b>link inteiro</b> que a Tamara mandou e toque em enviar.');
+    if (!cfg().url || /[#?&][ut]=/.test(t)) {
+      if (ligar(t)) {
+        app('Testando a ligação…');
+        api('pendentes', {}).then(() => { app('<span class="ok">✓ Pronto, liguei na planilha!</span> Agora mande o extrato pelo <b>+</b>.'); contarPendentes(); })
+          .catch((e) => { guarda.set('url', ''); app('Não ligou: ' + esc(e.message) + '<br>Confira se colou o link inteiro.'); });
+      } else app('Não achei a senha no que você colou. Cole aqui o <b>link inteiro</b> que a Tamara mandou e toque em enviar.');
       return;
     }
     if (ocupado) { app('Calma, ainda estou terminando o anterior.'); return; }
@@ -385,6 +393,36 @@
     } catch (e) { return null; }
   }
 
+  /* ---------- ÚLTIMOS: ver o que já está na planilha ---------- */
+  $('#ultimos').addEventListener('click', async () => {
+    if (ocupado) { app('Calma, ainda estou terminando o anterior.'); return; }
+    if (!cfg().url) { app('Falta ligar o app: cole aqui embaixo o link que a Tamara mandou.'); return; }
+    ocupado = true;
+    eu('Últimos');
+    try {
+      const qual = await perguntar('O que você quer ver?', [{ t: 'Últimas entradas', v: 'e' }, { t: 'Últimas saídas', v: 's' }]);
+      const aviso = app('Abrindo a planilha…');
+      const h = new Date(), ant = new Date(h.getFullYear(), h.getMonth() - 1, 15);
+      const iso = (d) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-15';
+      let r;
+      try { r = await api('ultimos', { meses: [mesDe(iso(h)), mesDe(iso(ant))] }); } finally { aviso.remove(); }
+      const lista = (qual === 'e' ? r.entradas : r.saidas).slice(0, 15);
+      if (!lista.length) { app('Ainda não tem nada lançado.'); return; }
+      const mesAtual = mesDe(iso(h));
+      const doMes = (qual === 'e' ? r.entradas : r.saidas).filter((x) => x.data ? mesDe(x.data) === mesAtual : x.mes === mesAtual);
+      const total = doMes.reduce((a, x) => a + x.valor, 0);
+      const linhas = lista.map((x) => {
+        const sub = qual === 'e'
+          ? [x.servico, x.forma, x.quem && x.quem !== 'Dai' ? 'fez: ' + x.quem : ''].filter(Boolean).join(' · ')
+          : [x.onde, x.cat, x.forma].filter(Boolean).join(' · ');
+        return `<div class="lin"><span>${x.data ? dm(x.data) : 'conta'} ${esc(x.desc || '—')}<small>${esc(sub)}</small></span><b>${brl(x.valor)}</b></div>`;
+      }).join('');
+      app(`<div class="ult"><b>${qual === 'e' ? 'Últimas entradas' : 'Últimas saídas'}</b>${linhas}</div>` +
+        `<br>Total ${qual === 'e' ? 'que entrou' : 'que saiu'} em ${mesAtual}: <b>${brl(total)}</b>`);
+    } catch (e) { app('Não consegui abrir a planilha agora. Tente de novo.'); }
+    finally { ocupado = false; }
+  });
+
   botaoPend.addEventListener('click', async () => {
     if (ocupado) { app('Calma, ainda estou terminando o anterior.'); return; }
     ocupado = true;
@@ -484,6 +522,8 @@
       return r;
     },
     pendentes() { return { ok: true, app: guarda.get('demo.pend', []), revisar: [{ mes: 'DEZ 26', onde: 'atelie', linha: 75, data: '2026-12-03', valor: 180, desc: 'Fulana de Tal (exemplo)', forma: 'Pix' }] }; },
+    ultimos() { return { ok: true, entradas: [{ data: '2026-12-08', desc: 'Noiva Exemplo', servico: 'Maquiagem', valor: 450, forma: 'Pix', quem: 'Dai' }, { data: '2026-12-05', desc: 'Cliente Teste', servico: 'Curso (parcela)', valor: 399, forma: 'Pix', quem: '' }],
+      saidas: [{ data: '2026-12-09', desc: 'Giassi', valor: 152.37, onde: 'Casa', cat: 'Mercado', forma: 'Débito' }, { data: '', desc: 'Aluguel ateliê', valor: 1500, onde: 'Ateliê', cat: 'Conta fixa', forma: 'Pix', mes: 'DEZ 26' }] }; },
     guardarPendente({ item }) { const p = guarda.get('demo.pend', []); if (!p.some((x) => x.id === item.id)) p.push(item); guarda.set('demo.pend', p); return { ok: true }; },
     reclassificar({ item, novo }) { console.log('reclassificar', item, novo); return { ok: true }; },
     salvarRegra({ regra }) { guarda.set('demo.regras', guarda.get('demo.regras', []).filter((x) => x.padrao !== regra.padrao).concat(regra)); return { ok: true }; },
@@ -499,7 +539,7 @@
 
   /* ---------- abertura ---------- */
   const nomeOi = new Date().getHours() < 12 ? 'Bom dia' : new Date().getHours() < 18 ? 'Boa tarde' : 'Boa noite';
-  if (!cfg().url) app(`${nomeOi}, Dai! Falta ligar o app na planilha: <b>copie o link</b> que a Tamara mandou, <b>cole aqui embaixo</b> e toque em enviar.`);
+  if (!cfg().url) app(`${nomeOi}, Dai! Falta ligar o app na planilha: <b>cole aqui embaixo o link</b> que a Tamara mandou e toque em enviar.`);
   else app(`${nomeOi}, Dai! Mande o <b>extrato</b> (PDF ou print) pelo <b>+</b>, ou escreva um gasto.<br><span class="dica">Ex.: "gastei 200 de gasolina em dinheiro"</span>` + (cfg().url === 'demo' ? '<br><span class="erro">Modo teste: nada vai para a planilha.</span>' : ''));
 
   contarPendentes();
