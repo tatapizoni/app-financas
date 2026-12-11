@@ -15,19 +15,21 @@
 
   /* ---------- configuração: o link que a Tamara manda traz #u=...&t=...
      (depois do #, a senha nunca sai do celular: o site não recebe essa parte) ---------- */
-  {
-    const q = new URLSearchParams(location.hash.slice(1) || location.search);
-    if (q.get('u') && q.get('t')) {
-      guarda.set('url', q.get('u')); guarda.set('token', q.get('t'));
-      history.replaceState(null, '', location.pathname);
-    }
+  // O link fica no endereço de propósito: no iPhone, o app da tela de início não enxerga
+  // o que o Safari guardou, então ele precisa trazer o link junto.
+  function ligar(texto) {
+    const m = String(texto).match(/[#?&]u=([^&\s#]+)&t=([^&\s#]+)/);
+    if (!m) return false;
+    guarda.set('url', decodeURIComponent(m[1])); guarda.set('token', decodeURIComponent(m[2]));
+    return true;
   }
+  ligar(location.hash || location.search);
   const cfg = () => ({ url: guarda.get('url', ''), token: guarda.get('token', '') });
 
   /* ---------- servidor (Apps Script). "demo" = teste sem planilha ---------- */
   async function api(acao, dados) {
     const { url, token } = cfg();
-    if (!url) throw new Error('O app ainda não está ligado à planilha. Abra o link que a Tamara mandou.');
+    if (!url) throw new Error('Falta ligar o app: cole aqui embaixo o link que a Tamara mandou.');
     if (url === 'demo') return Demo[acao](dados);
     const r = await fetch(url, { method: 'POST', body: JSON.stringify(Object.assign({ acao, token }, dados)) });
     const j = await r.json();
@@ -81,6 +83,11 @@
     if (!t) return;
     entrada.value = '';
     if (esperando) return esperando(t);
+    if (!cfg().url || /[#?&]u=.+&t=/.test(t)) {
+      if (ligar(t)) { app('<span class="ok">✓ Pronto, liguei na planilha!</span> Agora mande o extrato pelo <b>+</b>.'); contarPendentes(); }
+      else app('Primeiro cole aqui o <b>link inteiro</b> que a Tamara mandou e toque em enviar.');
+      return;
+    }
     if (ocupado) { app('Calma, ainda estou terminando o anterior.'); return; }
     eu(t); fraseLivre(t);
   });
@@ -492,7 +499,7 @@
 
   /* ---------- abertura ---------- */
   const nomeOi = new Date().getHours() < 12 ? 'Bom dia' : new Date().getHours() < 18 ? 'Boa tarde' : 'Boa noite';
-  if (!cfg().url) app(`${nomeOi}, Dai! O app ainda não está ligado à planilha. Abra o link que a Tamara mandou.`);
+  if (!cfg().url) app(`${nomeOi}, Dai! Falta ligar o app na planilha: <b>copie o link</b> que a Tamara mandou, <b>cole aqui embaixo</b> e toque em enviar.`);
   else app(`${nomeOi}, Dai! Mande o <b>extrato</b> (PDF ou print) pelo <b>+</b>, ou escreva um gasto.<br><span class="dica">Ex.: "gastei 200 de gasolina em dinheiro"</span>` + (cfg().url === 'demo' ? '<br><span class="erro">Modo teste: nada vai para a planilha.</span>' : ''));
 
   contarPendentes();
