@@ -149,6 +149,7 @@
     try {
       const ehPDF = /pdf$/i.test(f.type) || /\.pdf$/i.test(f.name);
       const texto = ehPDF ? await textoDoPDF(f) : await textoDaFoto(f, aviso);
+      if (L.ehFatura(texto)) { aviso.remove(); await lerFaturaCartao(texto, ehPDF); return; }
       const r = L.lerExtrato(texto);
       aviso.remove();
       if (!r.itens.length) { app('Não achei lançamentos nesse arquivo. Tente uma foto mais de perto, ou escreva o gasto.'); return; }
@@ -156,6 +157,56 @@
       await classificarELancar(r.itens.map((i, k) => Object.assign(i, { origem: f.name, n: k })));
     } catch (e) { aviso.remove(); app('Ops: ' + esc(e.message)); }
     finally { ocupado = false; }
+  }
+
+  /* ---------- FATURA DO CARTÃO: vai na tabela do cartão da aba do mês do vencimento ---------- */
+  const CATS_CARTAO = ['Mercado', 'Gasolina', 'Restaurante', 'Assinaturas', 'Saúde', 'Veículo', 'Casa', 'Roupas e beleza',
+    'Ateliê – materiais', 'Educação', 'Presentes', 'Viagem – hotel', 'Viagem – aéreo', 'Outros'];
+  async function lerFaturaCartao(texto, ehPDF) {
+    const f = L.lerFatura(texto);
+    if (!f.itens.length) { app('Parece a fatura do cartão, mas não achei as compras.' + (ehPDF ? '' : ' Mande o <b>PDF</b> da fatura, que eu leio melhor.')); return; }
+    const mes = mesDe(f.venc);
+    app(`💳 É a <b>fatura do cartão</b> que vence ${dm(f.venc)}. Vai na tabela do cartão da aba <b>${mes}</b>.<br>Achei <b>${f.itens.length} compras</b>, total ${brl(f.soma)}.` +
+      (f.confere === true ? '<br><span class="ok">✓ Bate com o total da fatura.</span>'
+        : f.confere === false ? `<br><span class="erro">A fatura diz ${brl(f.total)}. Diferença de ${brl(f.total - f.soma)}: confira depois.</span>` : ''));
+    const aviso = app('Abrindo a planilha…');
+    let cx;
+    try { cx = await api('cartaoContexto', { mes }); } finally { aviso.remove(); }
+    if (cx.falta) { app(`A aba ${mes} ainda não existe na planilha. Fale com a Tamara.`); return; }
+    const k = (d, v) => L.chave(d) + '|' + Number(v).toFixed(2);
+    const ja = new Set(cx.linhas.map((x) => k(x.desc, x.valor)));
+    const novos = f.itens.filter((i) => !ja.has(k(i.desc, i.valor)));
+    if (f.itens.length > novos.length) app(`${f.itens.length - novos.length} já estavam na tabela do cartão. Não vou repetir.`);
+    if (!novos.length) { app('<span class="ok">✓ Essa fatura já está toda na planilha.</span>'); return; }
+    const regras = {}; (cx.regras || []).forEach((g) => { if (g.tipo === 'cartao') regras[g.padrao] = g.categoria; });
+    const antigas = {}; cx.linhas.forEach((x) => { if (x.cat && x.cat !== 'A revisar') antigas[L.chave(x.desc)] = x.cat; });
+    const nestaVez = {};
+    const itens = [];
+    for (const i of novos) {
+      // nomes genéricos (Mercado Pago, PagSeguro…) podem ser qualquer coisa: pergunta sempre
+      const generico = /^(mp\s*\*\s*mp|mercado ?pago|pagseguro|pag\*|picpay|paypal|ebanx|pagarme|stone|sumup|ton\b|ifood\*?$)/i.test(i.desc.trim());
+      const ch = generico ? '' : L.chave(i.desc), palp = L.palpiteCartao(i.desc);
+      let cat = (ch && (antigas[ch] || regras['cartao:' + ch] || nestaVez[ch])) || (palp && palp.cat);
+      if (!cat) {
+        cat = await perguntar(`💳 ${dm(i.data)} · ${esc(i.desc)} · <b>${brl(i.valor)}</b>${i.parc ? ' (parcela ' + i.parc + ')' : ''}<br><b>Que gasto foi?</b>`,
+          CATS_CARTAO.map((c) => ({ t: c })).concat([{ t: 'Não sei agora', v: 'A revisar' }]));
+        if (cat !== 'A revisar' && ch.length >= 4) { nestaVez[ch] = cat; api('salvarRegra', { regra: { padrao: 'cartao:' + ch, tipo: 'cartao', categoria: cat } }).then(() => {}, () => {}); }
+      }
+      const tipo = i.parc ? 'Parcelado' : cat === 'Assinaturas' ? 'Fixo' : 'Variável';
+      itens.push({ id: ['cartao', mes, i.data, i.valor.toFixed(2), ch || L.chave(i.desc), i.parc || ''].join('|'), data: i.data, desc: i.desc, cat, tipo, parc: i.parc || '', faltam: i.parc ? i.faltam : '', valor: i.valor });
+    }
+    const porCat = {};
+    itens.forEach((x) => { porCat[x.cat] = (porCat[x.cat] || 0) + x.valor; });
+    const resumo = Object.keys(porCat).sort((a, b) => porCat[b] - porCat[a]).map((c) => `<div class="lin"><span>${esc(c)}</span><b>${brl(porCat[c])}</b></div>`).join('');
+    const ok = await perguntar(`Vou lançar <b>${itens.length} compras</b> no cartão de ${mes}:${resumo}`, [{ t: 'Lançar na planilha', v: 's' }, { t: 'Cancelar', v: 'n' }]);
+    if (ok !== 's') { app('Tudo bem, não lancei nada.'); return; }
+    const av = app('Lançando…');
+    try {
+      const res = await api('lancarCartao', { mes, itens });
+      av.remove();
+      app(`<span class="ok">✓ ${res.lancados} compras na tabela do cartão de ${mes}.</span>` + (res.pulados ? `<br>${res.pulados} já estavam lá.` : '') +
+        (res.revisar ? `<br>${res.revisar} ficaram como "A revisar": dá para arrumar depois na planilha.` : '') + (res.erro ? '<br><span class="erro">' + esc(res.erro) + '</span>' : ''));
+    } catch (e) { av.remove(); app('Ops: ' + esc(e.message) + '<br>Nada foi perdido. Tente de novo.'); }
   }
 
   async function conferirSoma(r, tipo) {
@@ -531,6 +582,8 @@
     pendentes() { return { ok: true, app: guarda.get('demo.pend', []), revisar: [{ mes: 'DEZ 26', onde: 'atelie', linha: 75, data: '2026-12-03', valor: 180, desc: 'Fulana de Tal (exemplo)', forma: 'Pix' }] }; },
     ultimos() { return { ok: true, entradas: [{ data: '2026-12-08', desc: 'Noiva Exemplo', servico: 'Maquiagem', valor: 450, forma: 'Pix', quem: 'Dai' }, { data: '2026-12-05', desc: 'Cliente Teste', servico: 'Curso (parcela)', valor: 399, forma: 'Pix', quem: '' }],
       saidas: [{ data: '2026-12-09', desc: 'Giassi', valor: 152.37, onde: 'Casa', cat: 'Mercado', forma: 'Débito' }, { data: '', desc: 'Aluguel ateliê', valor: 1500, onde: 'Ateliê', cat: 'Conta fixa', forma: 'Pix', mes: 'DEZ 26' }] }; },
+    cartaoContexto() { return { ok: true, linhas: [{ linha: 24, desc: 'ATUAL VEICULOS LT', valor: 219.23, cat: 'Veículo', parc: '7/10' }], regras: guarda.get('demo.regras', []) }; },
+    lancarCartao({ itens }) { console.log('cartao', itens); return { ok: true, lancados: itens.length, pulados: 0, revisar: itens.filter((x) => x.cat === 'A revisar').length }; },
     guardarPendente({ item }) { const p = guarda.get('demo.pend', []); if (!p.some((x) => x.id === item.id)) p.push(item); guarda.set('demo.pend', p); return { ok: true }; },
     reclassificar({ item, novo }) { console.log('reclassificar', item, novo); return { ok: true }; },
     salvarRegra({ regra }) { guarda.set('demo.regras', guarda.get('demo.regras', []).filter((x) => x.padrao !== regra.padrao).concat(regra)); return { ok: true }; },
@@ -539,6 +592,7 @@
 
   // só no modo teste: roda o fluxo do extrato a partir de um texto (sem PDF nem foto)
   if (cfg().url === 'demo') window.testarExtrato = async (texto) => {
+    if (L.ehFatura(texto)) return lerFaturaCartao(texto, true);
     const r = L.lerExtrato(texto);
     await conferirSoma(r, 'foto');
     await classificarELancar(r.itens.map((i, k) => Object.assign(i, { origem: 'teste', n: k })));

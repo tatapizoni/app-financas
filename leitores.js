@@ -153,6 +153,61 @@
     return { data: (d && d.iso) || hojeISO(), desc: desc, valor: valor, sinal: sinal, forma: forma, lado: lado, categoria: categoria };
   }
 
+  /* ---------- FATURA DO CARTÃO (Bradesco e parecidos) ----------
+     Linha de compra: "21/05 ATUAL VEICULOS LT 005/010 219,23"  (crédito/estorno: "173,00-" ou "-173,00")
+     Vencimento: "Vencimento 20/12/2026". Total: "Total da fatura ... 3.519,91". */
+  var NAO_COMPRA = /(pagamento|pagto|saldo anterior|total|limite|vencimento|encargos? (do )?pr[oó]x|cr[eé]dito rotativo|parcelamento de fatura|juros do rotativo|m[ií]nimo|resumo|cet\b|taxa (de )?juros)/i;
+  function ehFatura(texto) {
+    var t = String(texto);
+    return /venc(imento|\.)/i.test(t) && /(fatura|cart[aã]o de cr[eé]dito|visa|mastercard|elo\b)/i.test(t) && !/saldo anterior[^\n]*\n[\s\S]*pix (enviado|recebido)/i.test(t);
+  }
+  function lerFatura(texto, hoje) {
+    var linhas = String(texto).split(/\r?\n/).map(function (l) { return l.trim(); }).filter(Boolean);
+    var venc = '', total = null, itens = [];
+    linhas.forEach(function (l) {
+      var mv = l.match(/venc(?:imento|\.)?\s*:?\s*(\d{1,2})\/(\d{1,2})\/(\d{2,4})/i);
+      if (mv && !venc) venc = montaData(+mv[1], +mv[2], mv[3], hoje);
+      if (/total (da|desta) fatura/i.test(l)) { var mt = l.match(/(\d{1,3}(?:\.\d{3})*,\d{2})/); if (mt) total = num(mt[1]); }
+    });
+    if (!venc) venc = hoje || hojeISO();
+    var vy = +venc.slice(0, 4), vm = +venc.slice(5, 7);
+    linhas.forEach(function (l) {
+      // "dd/mm HISTÓRICO [cidade] [US$ 0,00] R$ 219,23[-]": o último valor da linha é o em reais
+      var m = l.match(/^(\d{2})\/(\d{2})\s+(.+)$/);
+      if (!m) return;
+      var vals = [], re = /(-\s?)?(?:R\$\s*)?(\d{1,3}(?:\.\d{3})*,\d{2})(\s?-)?(?=\s|$)/g, x;
+      while ((x = re.exec(m[3]))) vals.push(x);
+      if (!vals.length) return;
+      var ult = vals[vals.length - 1];
+      var hist = m[3].slice(0, vals[0].index).replace(/\s{2,}/g, ' ').trim();
+      if (!hist || NAO_COMPRA.test(hist)) return;
+      var v = num(ult[2]), neg = !!(ult[1] || ult[3]);
+      var d = +m[1], mes = +m[2], y = mes > vm ? vy - 1 : vy;
+      var parc = null, faltam = 0, mp = hist.match(/\s(?:parc(?:ela)?\.?\s*)?(\d{1,3})\s?\/\s?(\d{1,3})(?=\s|$)/i);
+      if (mp && +mp[1] >= 1 && +mp[1] <= +mp[2] && +mp[2] > 1 && +mp[2] <= 48) { parc = (+mp[1]) + '/' + (+mp[2]); faltam = +mp[2] - +mp[1]; hist = (hist.slice(0, mp.index) + hist.slice(mp.index + mp[0].length)).replace(/\s{2,}/g, ' ').trim(); }
+      itens.push({ data: y + '-' + pad(mes) + '-' + pad(d), desc: hist, valor: neg ? -v : v, parc: parc, faltam: faltam });
+    });
+    var soma = Math.round(itens.reduce(function (a, i) { return a + i.valor; }, 0) * 100) / 100;
+    return { venc: venc, total: total, soma: soma, confere: total === null ? null : Math.abs(soma - total) < 0.01, itens: itens };
+  }
+  // palpite de categoria da compra no cartão (as categorias da tabela do cartão)
+  var CAT_CARTAO = [
+    [/apple\.com|spotify|netflix|livelo|melimais|youtube|google|disney|deezer|amazon ?prime|max\.com|globoplay|icloud|microsoft|canva|chatgpt|openai/i, 'Assinaturas', 'Fixo'],
+    [/giassi|supermerc|atacad|angeloni|bistek|fort atac|comper|super ?mercado|hiper/i, 'Mercado'],
+    [/posto|combust|shell|ipiranga|petrobras|br mania|auto ?posto/i, 'Gasolina'],
+    [/restaur|ifood|lanch|pizz|burger|mc ?donald|subway|padaria|cafe|caf[eé]|sorvet|bar\b/i, 'Restaurante'],
+    [/hotel|pousada|booking|airbnb|hoteis/i, 'Viagem – hotel'],
+    [/latam|gol linhas|voegol|azul linhas|voeazul|decolar|123milhas|smiles/i, 'Viagem – aéreo'],
+    [/farm|drog|unimed|cl[ií]nica|m[eé]dic|hospital|laborat|raia|panvel|odonto/i, 'Saúde'],
+    [/veicul|auto pe[cç]|mec[aâ]nic|pneu|detran|ipva|estaciona/i, 'Veículo'],
+    [/renner|riachuelo|c&a|zara|shein|cal[cç]ad|sal[aã]o|boticario|natura|sephora|centauro/i, 'Roupas e beleza'],
+    [/curso|escola|udemy|hotmart|faculdade|livraria/i, 'Educação']
+  ];
+  function palpiteCartao(desc) {
+    for (var i = 0; i < CAT_CARTAO.length; i++) if (CAT_CARTAO[i][0].test(desc)) return { cat: CAT_CARTAO[i][1], tipo: CAT_CARTAO[i][2] || 'Variável' };
+    return null;
+  }
+
   /* chave curta do nome, para as regras aprendidas: "PIX ENVIADO JOAO DA SILVA 06/12" -> "joao da silva" */
   function chave(desc) {
     return String(desc).toLowerCase()
@@ -162,6 +217,6 @@
       .replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim().split(' ').slice(0, 3).join(' ');
   }
 
-  var API = { lerExtrato: lerExtrato, conferir: conferir, lerFrase: lerFrase, chave: chave, achaData: achaData, hojeISO: hojeISO };
+  var API = { ehFatura: ehFatura, lerFatura: lerFatura, palpiteCartao: palpiteCartao, lerExtrato: lerExtrato, conferir: conferir, lerFrase: lerFrase, chave: chave, achaData: achaData, hojeISO: hojeISO };
   if (typeof module !== 'undefined' && module.exports) module.exports = API; else root.Leitores = API;
 })(this);
