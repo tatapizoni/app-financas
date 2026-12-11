@@ -365,13 +365,29 @@
     return comQuem(entradas(i, v), await quemFez(i, v));
   }
 
+  // pagamento da fatura do cartão: pergunta e só marca na planilha depois que a Dai confirmar
+  const PARECE_FATURA = /(fatura|pagto\.?\s*cart|pagamento\s*(de\s*)?cart|bradescard|cart[aã]o\s*de\s*cr[eé]dito)/i;
+  async function perguntarFatura(i) {
+    const mes = mesDe(i.data), m = ctx.meses[mes], c = m && m.cartao;
+    if (!c) { app(`Não achei a fatura do cartão na aba ${mes}.`); return null; }
+    if (c.status === 'Paga total') { app(`A fatura do cartão de ${mes} já está marcada como paga.`); return null; }
+    const falta = Math.round((c.total - c.pago) * 100) / 100, quita = i.valor >= falta - 0.01;
+    const r = await perguntar(`💳 Isso parece o pagamento da <b>fatura do cartão</b> de ${mes}.<br>Fatura: ${brl(c.total)}` +
+      (c.pago ? ` (já pago ${brl(c.pago)})` : '') + ` · você pagou ${brl(i.valor)}.<br><b>Marco a fatura como ${quita ? 'paga' : 'paga em parte'}?</b>`,
+      [{ t: 'Sim, marcar', v: 's' }, { t: 'Não é a fatura', v: 'n' }]);
+    if (r !== 's') return null;
+    return [{ tipo: 'fatura', id: idDe(i), data: i.data, valor: i.valor, mes, desc: `Fatura do cartão ${mes} · ${quita ? 'paga' : 'paga em parte'}` }];
+  }
+
   async function perguntarSaida(i, cab) {
-    const r = await perguntar(cab, [{ t: 'Casa', v: 'casa' }, { t: 'Ateliê', v: 'atelie' }].concat(i.revisao ? [] : [{ t: 'Conta fixa paga', v: 'conta' }],
+    if (!i.revisao && !i.frase && PARECE_FATURA.test(i.desc)) { const x = await perguntarFatura(i); if (x) return x; }
+    const r = await perguntar(cab, [{ t: 'Casa', v: 'casa' }, { t: 'Ateliê', v: 'atelie' }].concat(i.revisao ? [] : [{ t: 'Conta fixa paga', v: 'conta' }, { t: 'Fatura do cartão', v: 'fatura' }],
       [{ t: 'Escrever', v: 'escrever' }, { t: 'Mandar comprovante', v: 'comprovante' }, { t: 'Deixar para depois', v: 'depois' }, { t: 'Ignorar', v: 'ignorar' }]), true);
     let lado = r, nome = '', categoria = '';
     if (r === 'depois') return depois(i);
     if (r === 'ignorar') { if (!i.revisao) aprender(i, { tipo: 'ignorar' }); return []; }
     if (r === 'conta') return perguntarConta(i);
+    if (r === 'fatura') { const x = await perguntarFatura(i); return x || perguntarSaida(i, cab); }
     if (r === 'comprovante' || typeof r === 'object' || r === 'escrever') {
       let t = '';
       if (r === 'comprovante') t = await lerComprovante();
@@ -548,12 +564,13 @@
     const rotulo = (x) => x.desc.toLowerCase() === x.categoria.toLowerCase() ? x.categoria : x.categoria + ' · ' + x.desc;
     const ls = (arr, fmt) => arr.map((x) => `<div class="lin"><span>${dm(x.data)} ${esc(fmt(x))}</span><b>${brl(x.valor)}</b></div>`).join('');
     const ent = grupo((x) => x.tipo === 'entrada'), casa = grupo((x) => x.tipo === 'gasto' && x.lado === 'casa'),
-      atel = grupo((x) => x.tipo === 'gasto' && x.lado === 'atelie'), contas = grupo((x) => x.tipo === 'conta');
+      atel = grupo((x) => x.tipo === 'gasto' && x.lado === 'atelie'), contas = grupo((x) => x.tipo === 'conta'), fat = grupo((x) => x.tipo === 'fatura');
     let html = '<b>Vou lançar assim:</b>';
     if (ent.length) html += `<div class="grupo">Entradas (${ent.length})</div>` + ls(ent, (x) => x.servico + (x.cliente ? ' · ' + x.cliente : '') + (x.quemFez === 'Outra profissional' ? ` · fez: ${x.profissional}` + (x.custo !== '' ? ` (pagou ${brl(x.custo)})` : '') : ''));
     if (casa.length) html += `<div class="grupo">Gastos da casa (${casa.length})</div>` + ls(casa, rotulo);
     if (atel.length) html += `<div class="grupo">Gastos do ateliê (${atel.length})</div>` + ls(atel, rotulo);
     if (contas.length) html += `<div class="grupo">Contas fixas pagas (${contas.length})</div>` + ls(contas, (x) => x.desc);
+    if (fat.length) html += `<div class="grupo">Cartão de crédito</div>` + ls(fat, (x) => x.desc);
     const r = await perguntar(html, [{ t: 'Lançar na planilha', v: 1, forte: true }, { t: 'Cancelar', v: 0 }]);
     if (!r) { app('Cancelado. Nada foi lançado.'); return; }
     const aviso = app('Lançando…');
@@ -576,7 +593,7 @@
         catAtel: ['Materiais de maquiagem', 'Produtos de cabelo', 'Descartáveis e limpeza', 'Café e lanche', 'Manutenção', 'Marketing', 'Transporte', 'Outros'],
         regras: guarda.get('demo.regras', []), log: guarda.get('demo.log', []), pend: guarda.get('demo.pend', []).map((p) => p.id), meses: {} };
       meses.forEach((m) => r.meses[m] = { contas: [{ bloco: 'Casa', linha: 27, col: 5, desc: 'Energia casa', valor: 210, pago: false }, { bloco: 'Ateliê', linha: 28, col: 11, desc: 'Aluguel ateliê', valor: 1500, pago: false }],
-        existentes: [{ onde: 'casa', data: '2026-12-03', valor: 602.78, desc: 'Giassi (mercado)' }] });
+        existentes: [{ onde: 'casa', data: '2026-12-03', valor: 602.78, desc: 'Giassi (mercado)' }], cartao: { linha: 24, status: 'Não paga', total: 1009.84, pago: 0 } });
       return r;
     },
     pendentes() { return { ok: true, app: guarda.get('demo.pend', []), revisar: [{ mes: 'DEZ 26', onde: 'atelie', linha: 75, data: '2026-12-03', valor: 180, desc: 'Fulana de Tal (exemplo)', forma: 'Pix' }] }; },
