@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Minhas finanças</title>
+<meta name="theme-color" content="#5b2a5e">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Finanças">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icone.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icone-180.png">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="topo">
+  <div><b>Minhas finanças</b><small>lança direto na planilha</small></div>
+  <button type="button" id="pendentes" class="pend">Falta classificar <span id="num-pend" hidden>0</span></button>
+</header>
+<main id="chat" aria-live="polite"></main>
+<form id="form" class="barra" autocomplete="off">
+  <button type="button" id="anexo" aria-label="Mandar extrato, print ou comprovante">+</button>
+  <input id="texto" placeholder="gastei 200 de gasolina…" enterkeyhint="send">
+  <button type="submit" id="enviar" aria-label="Enviar">➤</button>
+  <input type="file" id="arquivo" accept="application/pdf,image/*" hidden>
+</form>
+<script src="leitores.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
